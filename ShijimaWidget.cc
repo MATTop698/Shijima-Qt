@@ -19,7 +19,6 @@
 #include "ShijimaWidget.hpp"
 #include <QWidget>
 #include <QPainter>
-#include <QFile>
 #include <QDir>
 #include <QScreen>
 #include <QMouseEvent>
@@ -27,7 +26,6 @@
 #include <QWindow>
 #include <QDebug>
 #include <QGuiApplication>
-#include <QTextStream>
 #include <shijima/shijima.hpp>
 #include "Platform/Platform.hpp"
 #include "ShimejiInspectorDialog.hpp"
@@ -35,6 +33,12 @@
 #include "ShijimaContextMenu.hpp"
 #include "ShijimaManager.hpp"
 #include <shimejifinder/utils.hpp>
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 using namespace shijima;
 
@@ -114,6 +118,9 @@ void ShijimaWidget::paintEvent(QPaintEvent *event) {
     auto &image = asset.image(isMirroredRender());
     auto scaledSize = image.size() / m_drawScale;
     QPainter painter(this);
+    // Mascots are intentionally allowed to render over the Windows taskbar.
+    // Do not clip to availableGeometry(): it excludes the taskbar and would
+    // cut off the lower part of sprites sitting on top of it.
     painter.drawImage(QRect { m_drawOrigin, scaledSize }, image);
 #ifdef __linux__
     if (Platform::useWindowMasks()) {
@@ -215,6 +222,37 @@ bool ShijimaWidget::updateOffsets() {
         m_drawScale = scale;
     }
     move(winX, winY);
+#if defined(_WIN32)
+    if (!m_windowedMode && isVisible()) {
+        // Promote a mascot to the topmost band on first display, and only
+        // re-promote it later if Windows/Qt has actually dropped that style.
+        // Reapplying HWND_TOPMOST unconditionally causes overlapping mascot
+        // windows to jump ahead of one another and visibly flicker.
+        HWND hwnd = reinterpret_cast<HWND>(winId());
+        if (hwnd != nullptr && IsWindow(hwnd)) {
+            UINT flags = SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW;
+            HWND insertAfter = nullptr;
+            LONG_PTR exStyle = GetWindowLongPtr(hwnd, GWL_EXSTYLE);
+            bool isTopmost = (exStyle & WS_EX_TOPMOST) != 0;
+
+            // Qt's WindowStaysOnTopHint can occasionally be lost during
+            // startup if another application changes foreground/z-order while
+            // the mascot window is being created. Check the actual HWND style
+            // on each update and restore topmost only if it was lost. This
+            // avoids repeatedly reordering already-topmost mascots (flicker).
+            if (!m_topmostInitialized || !isTopmost) {
+                insertAfter = HWND_TOPMOST;
+            }
+            else {
+                flags |= SWP_NOZORDER;
+            }
+            if (SetWindowPos(hwnd, insertAfter, winX, winY,
+                windowWidth, windowHeight, flags)) {
+                m_topmostInitialized = true;
+            }
+        }
+    }
+#endif
 
     return needsRepaint;
 }
@@ -246,6 +284,30 @@ void ShijimaWidget::tick() {
         close();
         return;
     }
+
+    // A mascot window can reach a monitor edge while being dragged. In that
+    // case Qt may occasionally miss the release event for the moving
+    // top-level transparent window. Poll the physical button as a fallback,
+    // just as Shimeji-ee's user behavior ends dragging on mouse release.
+    if (m_dragTarget != nullptr) {
+#if defined(_WIN32)
+        bool leftButtonDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+#else
+        bool leftButtonDown =
+            (QGuiApplication::mouseButtons() & Qt::LeftButton) != 0;
+#endif
+        if (leftButtonDown) {
+            // Shimeji-ee's Dragged action keeps the dragging flag active
+            // throughout the held-button frame, including after resistance
+            // animations. Mirror that behavior in the host widget.
+            m_dragTarget->m_mascot->state->dragging = true;
+        }
+        else {
+            m_dragTarget->m_mascot->state->dragging = false;
+            setDragTarget(nullptr);
+        }
+    }
+
     if (paused()) {
         return;
     }

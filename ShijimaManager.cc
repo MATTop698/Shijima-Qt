@@ -35,6 +35,7 @@
 #include <QDesktopServices>
 #include <QScreen>
 #include <QRandomGenerator>
+#include <QTimer>
 #include "PlatformWidget.hpp"
 #include "ShijimaLicensesDialog.hpp"
 #include "ShijimaWidget.hpp"
@@ -62,6 +63,10 @@
 #include <QColorDialog>
 #include <cstring>
 #include <cstdint>
+#if defined(_WIN32)
+#include <winsock2.h>
+#include <windows.h>
+#endif
 
 #define SHIJIMAQT_SUBTICK_COUNT 4
 
@@ -109,6 +114,58 @@ void ShijimaManager::killAll() {
     for (auto mascot : m_mascots) {
         mascot->markForDeletion();
     }
+}
+
+void ShijimaManager::restoreWindows() {
+#if defined(_WIN32)
+    for (auto it = m_movedWindows.begin(); it != m_movedWindows.end();) {
+        HWND hwnd = reinterpret_cast<HWND>(it->first);
+        DWORD pid = 0;
+        if (!IsWindow(hwnd) ||
+            GetWindowThreadProcessId(hwnd, &pid) == 0 ||
+            static_cast<long>(pid) != it->second) {
+            it = m_movedWindows.erase(it);
+            continue;
+        }
+
+        RECT rect {};
+        if (!GetWindowRect(hwnd, &rect)) {
+            ++it;
+            continue;
+        }
+
+        HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        MONITORINFO monitorInfo {};
+        monitorInfo.cbSize = sizeof(monitorInfo);
+        if (monitor == nullptr || !GetMonitorInfoW(monitor, &monitorInfo)) {
+            ++it;
+            continue;
+        }
+
+        const RECT &workArea = monitorInfo.rcWork;
+        bool outsideWorkArea =
+            rect.right <= workArea.left + 100 ||
+            rect.bottom <= workArea.top + 100 ||
+            rect.left >= workArea.right - 100 ||
+            rect.top >= workArea.bottom - 100;
+
+        if (outsideWorkArea) {
+            // Same recovery rule as Shimeji-ee: bring the window back
+            // with a 100-pixel margin inside its monitor's work area.
+            int targetX = workArea.left + 100;
+            int targetY = workArea.top + 100;
+            int width = rect.right - rect.left;
+            int height = rect.bottom - rect.top;
+            if (!MoveWindow(hwnd, targetX, targetY, width, height, TRUE)) {
+                ++it;
+                continue;
+            }
+            BringWindowToTop(hwnd);
+        }
+
+        it = m_movedWindows.erase(it);
+    }
+#endif
 }
 
 void ShijimaManager::killAll(QString const& name) {
@@ -319,6 +376,40 @@ void ShijimaManager::buildToolbar() {
 
     menu = menuBar()->addMenu("Settings");
     {
+        {
+            static const QString key = "classicJavaPerformance";
+            m_classicPerformanceMode = m_settings.value(key,
+                QVariant::fromValue(false)).toBool();
+
+            action = menu->addAction("Classic Shimeji-ee timing (40 ms)");
+            action->setCheckable(true);
+            action->setChecked(m_classicPerformanceMode);
+            action->setToolTip("Use Shimeji-ee's original 40 ms logical update cycle, without Qt's four movement subticks.");
+            connect(action, &QAction::triggered, [this](bool checked){
+                m_classicPerformanceMode = checked;
+
+                // Shimeji-ee advances each mascot once per 40 ms manager tick.
+                // Qt normally interpolates that same 40 ms across four 10 ms
+                // subticks; classic mode disables interpolation and runs one
+                // complete simulation step every 40 ms instead.
+                for (auto &env : m_env) {
+                    env->subtick_count = m_classicPerformanceMode ? 1 :
+                        SHIJIMAQT_SUBTICK_COUNT;
+                }
+                for (auto mascot : m_mascots) {
+                    mascot->mascot().state->next_subtick = 0;
+                }
+
+                if (m_mascotTimer != -1) {
+                    killTimer(m_mascotTimer);
+                }
+                const int tickInterval = m_classicPerformanceMode ? 40 :
+                    (40 / SHIJIMAQT_SUBTICK_COUNT);
+                m_mascotTimer = startTimer(tickInterval);
+                m_settings.setValue(key, QVariant::fromValue(checked));
+            });
+        }
+
         {
             static const QString key = "multiplicationEnabled";
             bool initial = m_settings.value(key, 
@@ -735,7 +826,10 @@ ShijimaManager::ShijimaManager(QWidget *parent):
     loadAllMascots();
     setAcceptDrops(true);
 
-    m_mascotTimer = startTimer(40 / SHIJIMAQT_SUBTICK_COUNT);
+    m_classicPerformanceMode = m_settings.value("classicJavaPerformance",
+        QVariant::fromValue(false)).toBool();
+    m_mascotTimer = startTimer(m_classicPerformanceMode ? 40 :
+        (40 / SHIJIMAQT_SUBTICK_COUNT));
     if (m_windowObserver.tickFrequency() > 0) {
         m_windowObserverTimer = startTimer(m_windowObserver.tickFrequency());
     }
@@ -761,20 +855,35 @@ void ShijimaManager::itemDoubleClicked(QListWidgetItem *qItem) {
 void ShijimaManager::closeEvent(QCloseEvent *event) {
     #if !defined(__APPLE__)
     if (!m_allowClose) {
-        event->ignore();
         #if defined(_WIN32)
         if (m_mascots.size() == 0) {
-            askClose();
+            QMessageBox msgBox { this };
+            msgBox.setWindowTitle("Close Shijima-Qt");
+            msgBox.setIcon(QMessageBox::Icon::Question);
+            msgBox.setStandardButtons(QMessageBox::StandardButton::Yes |
+                QMessageBox::StandardButton::No);
+            msgBox.setText("Do you want to close Shijima-Qt?");
+            if (msgBox.exec() == QMessageBox::StandardButton::Yes) {
+                m_allowClose = true;
+                event->accept();
+                QCoreApplication::quit();
+            }
+            else {
+                event->ignore();
+            }
         }
         else {
             setManagerVisible(false);
+            event->ignore();
         }
         #else
         askClose();
+        event->ignore();
         #endif
         return;
     }
     event->accept();
+    QCoreApplication::quit();
     #else
     event->ignore();
     setManagerVisible(false);
@@ -814,52 +923,137 @@ void ShijimaManager::updateEnvironment(QScreen *screen) {
         geometry = screen->geometry();
         available = screen->availableGeometry();
     }
-    int taskbarHeight = available.bottom() - geometry.bottom();
-    int statusBarHeight = geometry.top() - available.top();
+    // QScreen::availableGeometry() excludes the taskbar/dock. QRect::bottom()
+    // uses inclusive coordinates, so the difference gives the reserved edge.
+    int taskbarHeight = geometry.bottom() - available.bottom();
+    int statusBarHeight = available.top() - geometry.top();
     if (taskbarHeight < 0) {
         taskbarHeight = 0;
     }
     if (statusBarHeight < 0) {
         statusBarHeight = 0;
     }
+    // QRect::right()/bottom() are inclusive pixel indices. Shimeji-ee's
+    // geometry uses exclusive right/bottom coordinates, so add one pixel
+    // when converting Qt screen rectangles into mascot border coordinates.
+    const double screenRight = (double)geometry.right() + 1.0;
+    const double screenBottom = (double)geometry.bottom() + 1.0;
+    const double floorY = screenBottom - taskbarHeight;
     env->screen = { (double)geometry.top() + statusBarHeight,
-        (double)geometry.right(),
-        (double)geometry.bottom(),
-        (double)geometry.left() };
-    env->floor = { (double)geometry.bottom() - taskbarHeight,
-        (double)geometry.left(), (double)geometry.right() };
-    env->work_area = { (double)geometry.top(),
-        (double)geometry.right(),
-        (double)geometry.bottom() - taskbarHeight,
-        (double)geometry.left() };
+        screenRight, screenBottom, (double)geometry.left() };
+    env->floor = { floorY, (double)geometry.left(), screenRight };
+    env->work_area = { (double)geometry.top() + statusBarHeight,
+        screenRight, floorY, (double)geometry.left() };
     env->ceiling = { (double)geometry.top(), (double)geometry.left(),
-        (double)geometry.right() };
-    if (!windowedMode() && m_currentWindow.available &&
-        std::fabs(m_currentWindow.x) > 1 && std::fabs(m_currentWindow.y) > 1)
+        screenRight };
+    if (!windowedMode() && m_currentWindow.available)
     {
-        env->active_ie = { m_currentWindow.y,
-            m_currentWindow.x + m_currentWindow.width,
-            m_currentWindow.y + m_currentWindow.height,
-            m_currentWindow.x };
-        if (m_previousWindow.available &&
-            m_previousWindow.uid == m_currentWindow.uid)
-        {
-            env->active_ie.dy = m_currentWindow.y - m_previousWindow.y;
-            if (env->active_ie.dy == 0) {
-                env->active_ie.dy = m_currentWindow.height - m_previousWindow.height;
+        double windowLeft = m_currentWindow.x;
+        double windowTop = m_currentWindow.y;
+        double windowRight = windowLeft + m_currentWindow.width;
+        double windowBottom = windowTop + m_currentWindow.height;
+        bool intersectsScreen =
+            windowRight > geometry.left() &&
+            windowLeft < geometry.right() + 1 &&
+            windowBottom > geometry.top() &&
+            windowTop < geometry.bottom() + 1;
+
+        // Shimeji-ee keeps the complete visible window region as its active
+        // area, but marks it unavailable once it leaves the screen entirely.
+        if (intersectsScreen) {
+            env->active_ie = { windowTop, windowRight, windowBottom, windowLeft };
+            if (m_previousWindow.available &&
+                m_previousWindow.uid == m_currentWindow.uid)
+            {
+                env->active_ie.dy = m_currentWindow.y - m_previousWindow.y;
+                if (env->active_ie.dy == 0) {
+                    env->active_ie.dy = m_currentWindow.height -
+                        m_previousWindow.height;
+                }
+                env->active_ie.dx = m_currentWindow.x - m_previousWindow.x;
+                if (env->active_ie.dx == 0) {
+                    env->active_ie.dx = m_currentWindow.width -
+                        m_previousWindow.width;
+                }
             }
-            env->active_ie.dx = m_currentWindow.x - m_previousWindow.x;
-            if (env->active_ie.dx == 0) {
-                env->active_ie.dx = m_currentWindow.width - m_previousWindow.width;
-            }
+        }
+        else {
+            env->active_ie = { -50, -50, -50, -50 };
         }
     }
     else {
         env->active_ie = { -50, -50, -50, -50 };
     }
+#if defined(_WIN32)
+    env->move_active_window = {};
+    if (!windowedMode() && m_currentWindow.available &&
+        m_currentWindow.native_handle != 0)
+    {
+        HWND hwnd = reinterpret_cast<HWND>(m_currentWindow.native_handle);
+        double environmentScale = 1.0 / std::sqrt(m_userScale);
+        env->move_active_window = [this, hwnd, environmentScale](double x, double y) {
+            if (!IsWindow(hwnd) || !IsWindowVisible(hwnd) ||
+                IsIconic(hwnd) || IsZoomed(hwnd)) {
+                return false;
+            }
+
+            RECT outerRect {};
+            if (!GetWindowRect(hwnd, &outerRect)) {
+                return false;
+            }
+
+            // Shimeji-ee moves the visible window region, not the outer
+            // non-client frame. GetWindowRgn supplies the visible-region
+            // offset relative to the window's outer rectangle.
+            RECT regionRect {};
+            HRGN region = CreateRectRgn(0, 0, 0, 0);
+            bool hasRegion = false;
+            if (region != nullptr) {
+                int regionType = GetWindowRgn(hwnd, region);
+                hasRegion = regionType != ERROR &&
+                    GetRgnBox(region, &regionRect) != ERROR;
+                DeleteObject(region);
+            }
+            if (!hasRegion) {
+                regionRect.left = 0;
+                regionRect.top = 0;
+                regionRect.right = outerRect.right - outerRect.left;
+                regionRect.bottom = outerRect.bottom - outerRect.top;
+            }
+
+            UINT dpi = GetDpiForWindow(hwnd);
+            double scaleRatio = (dpi == 0) ? 1.0 : 96.0 / dpi;
+            // Convert the requested visible-region position from the
+            // mascot's scaled coordinates to the window's native DPI space.
+            int visibleX = (int)std::lround(
+                x / environmentScale / scaleRatio);
+            int visibleY = (int)std::lround(
+                y / environmentScale / scaleRatio);
+            int targetX = visibleX - regionRect.left;
+            int targetY = visibleY - regionRect.top;
+
+            // MoveWindow preserves the outer size while keeping the custom
+            // region offset aligned, matching Shimeji-ee's moveIE routine.
+            int width = outerRect.right - outerRect.left;
+            int height = outerRect.bottom - outerRect.top;
+            if (!MoveWindow(hwnd, targetX, targetY, width, height, TRUE)) {
+                return false;
+            }
+
+            DWORD pid = 0;
+            GetWindowThreadProcessId(hwnd, &pid);
+            m_movedWindows[reinterpret_cast<std::uintptr_t>(hwnd)] =
+                static_cast<long>(pid);
+            return true;
+        };
+    }
+#else
+    env->move_active_window = {};
+#endif
     int x = cursor.x(), y = cursor.y();
     env->cursor = { (double)x, (double)y, x - env->cursor.x, y - env->cursor.y };
-    env->subtick_count = SHIJIMAQT_SUBTICK_COUNT;
+    env->subtick_count = m_classicPerformanceMode ? 1 :
+        SHIJIMAQT_SUBTICK_COUNT;
     m_previousWindow = m_currentWindow;
 
     env->set_scale(1.0 / std::sqrt(m_userScale));
@@ -899,24 +1093,45 @@ void ShijimaManager::askClose() {
 void ShijimaManager::setManagerVisible(bool visible) {
     #if !defined(__APPLE__)
     auto screen = QGuiApplication::primaryScreen();
-    auto geometry = screen->geometry();
+    auto geometry = screen->availableGeometry();
     if (!m_wasVisible && visible) {
-        if (window() != nullptr) {
-            window()->activateWindow();
-        }
         setMinimumSize(480, 320);
         setMaximumSize(999999, 999999);
-        move(geometry.width() / 2 - 240, geometry.height() / 2 - 160);
+        move(geometry.center().x() - 240, geometry.center().y() - 160);
         m_wasVisible = true;
     }
     else if (m_wasVisible && !visible) {
         setFixedSize(1, 1);
         move(geometry.width() * 10, geometry.height() * 10);
         clearFocus();
-        if (window() != nullptr) {
-            window()->activateWindow();
-        }
         m_wasVisible = false;
+    }
+
+    if (visible) {
+        // The context menu can still own the foreground when its action is
+        // triggered. Defer activation until Qt has closed that menu.
+        showNormal();
+        show();
+        QTimer::singleShot(80, this, [this]() {
+            if (!m_wasVisible) {
+                return;
+            }
+            showNormal();
+            show();
+            raise();
+            activateWindow();
+            #if defined(_WIN32)
+            HWND hwnd = reinterpret_cast<HWND>(winId());
+            if (hwnd != nullptr && IsWindow(hwnd)) {
+                ShowWindow(hwnd, SW_SHOWNORMAL);
+                SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+                BringWindowToTop(hwnd);
+                SetForegroundWindow(hwnd);
+                SetFocus(hwnd);
+            }
+            #endif
+        });
     }
     #else
     if (visible) {
@@ -978,9 +1193,13 @@ void ShijimaManager::tick() {
 
     if (m_mascots.size() == 0) {
         #if !defined(__APPLE__)
-        if (!windowedMode() && (isMinimized() || !m_wasVisible)) {
+        if (isMinimized() || !m_wasVisible || !isVisible()) {
             setWindowState(windowState() & ~Qt::WindowMinimized);
             setManagerVisible(true);
+            showNormal();
+            show();
+            raise();
+            activateWindow();
         }
         #endif
         return;
@@ -1045,9 +1264,14 @@ void ShijimaManager::tick() {
         env->reset_scale();
     }
 
-    if (m_mascots.size() == 0 && !windowedMode()) {
-        // All mascots self-destructed, show manager
+    if (m_mascots.size() == 0) {
+        // Bring the manager back when the last shimeji disappears.
+        setWindowState(windowState() & ~Qt::WindowMinimized);
         setManagerVisible(true);
+        showNormal();
+        show();
+        raise();
+        activateWindow();
     }
 }
 

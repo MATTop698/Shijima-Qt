@@ -82,6 +82,7 @@ private:
     QRegion m_windowMask;
 #endif
     bool m_windowedMode;
+    bool m_topmostInitialized = false;
     MascotData *m_data;
     ShimejiInspectorDialog *m_inspector;
     SoundEffectManager m_sounds;

@@ -25,6 +25,14 @@ ShijimaContextMenu::ShijimaContextMenu(ShijimaWidget *parent)
 {
     QAction *action;
 
+    // Restore windows moved by Shimeji-ee-style window throwing.
+    action = addAction("Restore windows");
+    connect(action, &QAction::triggered, [](){
+        ShijimaManager::defaultManager()->restoreWindows();
+    });
+
+    addSeparator();
+
     // Behaviors menu   
     {
         std::vector<std::string> behaviors;

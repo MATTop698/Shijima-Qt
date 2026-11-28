@@ -19,6 +19,7 @@
 // 
 
 #include <cstdbool>
+#include <cstdint>
 #include <QString>
 
 namespace Platform {
@@ -28,12 +29,13 @@ public:
     bool available;
     QString uid;
     long pid;
+    std::uintptr_t native_handle;
     double x, y, width, height;
     ActiveWindow(QString const& uid, long pid, double x, double y,
-        double width, double height):
-        available(true), uid(uid), pid(pid), x(x), y(y), width(width),
-        height(height) {}
-    ActiveWindow(): available(false) {}
+        double width, double height, std::uintptr_t native_handle = 0):
+        available(true), uid(uid), pid(pid), native_handle(native_handle),
+        x(x), y(y), width(width), height(height) {}
+    ActiveWindow(): available(false), native_handle(0) {}
 };
 
 }

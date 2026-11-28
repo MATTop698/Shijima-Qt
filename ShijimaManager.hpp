@@ -55,6 +55,7 @@ public:
     void killAllButOne(ShijimaWidget *widget);
     void killAllButOne(QString const& name);
     void setManagerVisible(bool visible);
+    void restoreWindows();
     void importOnShow(QString const& path);
     QMap<QString, MascotData *> const& loadedMascots();
     QMap<int, MascotData *> const& loadedMascotsById();
@@ -104,8 +105,10 @@ private:
     Platform::ActiveWindow m_previousWindow;
     Platform::ActiveWindow m_currentWindow;
     Platform::ActiveWindowObserver m_windowObserver;
+    std::map<std::uintptr_t, long> m_movedWindows;
     int m_mascotTimer = -1;
     bool m_allowClose = false;
+    bool m_classicPerformanceMode = false;
     bool m_firstShow = true;
     bool m_wasVisible = false;
     int m_idCounter;

@@ -17,6 +17,11 @@
 // 
 
 #include <QApplication>
+#include <QTimer>
+#if defined(_WIN32)
+#include <winsock2.h>
+#include <windows.h>
+#endif
 #include <QDir>
 #include <QStandardPaths>
 #include <QMessageBox>
@@ -46,7 +51,26 @@ int main(int argc, char **argv) {
         if (pingResult != nullptr) {
             throw std::runtime_error("Shijima-Qt is already running!");
         }
-        ShijimaManager::defaultManager()->show();
+        auto manager = ShijimaManager::defaultManager();
+        manager->showNormal();
+        manager->show();
+        manager->raise();
+        manager->activateWindow();
+        QTimer::singleShot(0, manager, [manager]() {
+            manager->showNormal();
+            manager->raise();
+            manager->activateWindow();
+            #if defined(_WIN32)
+            HWND hwnd = reinterpret_cast<HWND>(manager->winId());
+            if (hwnd != nullptr) {
+                ShowWindow(hwnd, SW_SHOWNORMAL);
+                SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+                SetForegroundWindow(hwnd);
+                SetFocus(hwnd);
+            }
+            #endif
+        });
     }
     catch (std::exception &ex) {
         QMessageBox *msg = new QMessageBox {};

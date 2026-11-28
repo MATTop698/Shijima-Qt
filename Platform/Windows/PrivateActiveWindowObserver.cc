@@ -18,46 +18,92 @@
 
 #include "PrivateActiveWindowObserver.hpp"
 #include <windows.h>
-#include <iostream>
+#include <process.h>
+#include <string>
 
 namespace Platform {
 
-PrivateActiveWindowObserver::PrivateActiveWindowObserver(): m_scaleRatio(0) {}
+namespace {
+
+RECT getWindowRegion(HWND hwnd, RECT const& windowRect) {
+    RECT regionRect {};
+    HRGN region = CreateRectRgn(0, 0, 0, 0);
+    if (region != nullptr) {
+        int regionType = GetWindowRgn(hwnd, region);
+        if (regionType != ERROR && GetRgnBox(region, &regionRect) != ERROR) {
+            DeleteObject(region);
+            return regionRect;
+        }
+        DeleteObject(region);
+    }
+
+    // Windows without a custom region use their complete outer rectangle.
+    regionRect.left = 0;
+    regionRect.top = 0;
+    regionRect.right = windowRect.right - windowRect.left;
+    regionRect.bottom = windowRect.bottom - windowRect.top;
+    return regionRect;
+}
+
+ActiveWindow makeActiveWindow(HWND hwnd) {
+    DWORD pid = 0;
+    if (GetWindowThreadProcessId(hwnd, &pid) == 0 ||
+        static_cast<long>(pid) == _getpid()) {
+        return {};
+    }
+
+    int titleLength = GetWindowTextLengthW(hwnd);
+    if (titleLength <= 0) {
+        return {};
+    }
+
+    RECT outerRect {};
+    if (!GetWindowRect(hwnd, &outerRect) ||
+        outerRect.right <= outerRect.left ||
+        outerRect.bottom <= outerRect.top) {
+        return {};
+    }
+
+    // Shimeji-ee tracks the visible window region, not the outer frame.
+    RECT regionRect = getWindowRegion(hwnd, outerRect);
+    UINT dpi = GetDpiForWindow(hwnd);
+    double scaleRatio = (dpi == 0) ? 1.0 : 96.0 / dpi;
+
+    QString uid = QString::fromStdString(std::to_string(pid) + "-" +
+        std::to_string(reinterpret_cast<std::uintptr_t>(hwnd)));
+
+    return {
+        uid,
+        static_cast<long>(pid),
+        (outerRect.left + regionRect.left) * scaleRatio,
+        (outerRect.top + regionRect.top) * scaleRatio,
+        (regionRect.right - regionRect.left) * scaleRatio,
+        (regionRect.bottom - regionRect.top) * scaleRatio,
+        reinterpret_cast<std::uintptr_t>(hwnd)
+    };
+}
+
+}
+
+PrivateActiveWindowObserver::PrivateActiveWindowObserver() {}
 
 ActiveWindow PrivateActiveWindowObserver::getActiveWindow() {
-    if (m_scaleRatio == 0) {
-        HWND topWindow = GetTopWindow(NULL);
-        if (topWindow == NULL) {
-            return m_activeWindow = {};
-        }
-        UINT dpi = GetDpiForWindow(topWindow);
-        if (dpi == 0) {
-            return m_activeWindow = {};
-        }
-        m_scaleRatio = 96.0 / dpi;
-    }
-    HWND foregroundWindow = GetForegroundWindow();
-    if (foregroundWindow == NULL) {
-        return m_activeWindow;
-    }
-    DWORD newPid;
-    if (GetWindowThreadProcessId(foregroundWindow, &newPid) == 0) {
+    // Only interact with the application the user is actually working in.
+    // Walking the complete z-order makes mascots attach to inactive windows
+    // behind the foreground application (for example, other open programs).
+    HWND hwnd = GetForegroundWindow();
+    if (hwnd == nullptr || !IsWindow(hwnd) || !IsWindowVisible(hwnd) ||
+        IsIconic(hwnd) || IsZoomed(hwnd)) {
         return m_activeWindow = {};
     }
-    if ((long)newPid == _getpid()) {
-        return m_activeWindow;
-    }
-    RECT rect;
-    if (!GetWindowRect(foregroundWindow, &rect)) {
+
+    DWORD pid = 0;
+    if (GetWindowThreadProcessId(hwnd, &pid) == 0 ||
+        static_cast<long>(pid) == _getpid()) {
         return m_activeWindow = {};
     }
-    QString uid = QString::fromStdString(std::to_string(newPid) + "-"
-        + std::to_string((unsigned long long)foregroundWindow));
-    return m_activeWindow = { uid, (long)newPid,
-        rect.left * m_scaleRatio,
-        rect.top * m_scaleRatio,
-        (rect.right - rect.left) * m_scaleRatio,
-        (rect.bottom - rect.top) * m_scaleRatio };
+
+    return m_activeWindow = makeActiveWindow(hwnd);
 }
 
 }
