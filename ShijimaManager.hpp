@@ -57,6 +57,7 @@ public:
     void killAllButOne(QString const& name);
     void setManagerVisible(bool visible);
     void setContextMenuVisible(bool visible);
+    bool multiplicationEnabled() const { return m_multiplicationEnabled; }
     void restoreWindows();
     void importOnShow(QString const& path);
     QMap<QString, MascotData *> const& loadedMascots();
@@ -110,6 +111,8 @@ private:
     std::map<std::uintptr_t, long> m_movedWindows;
     std::uintptr_t m_lastForegroundWindow = 0;
     bool m_contextMenuVisible = false;
+    bool m_multiplicationEnabled = true;
+    int m_maximumClones = 10;
     int m_mascotTimer = -1;
     bool m_allowClose = false;
     bool m_classicPerformanceMode = false;

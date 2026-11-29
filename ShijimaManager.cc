@@ -55,6 +55,7 @@
 #include <QKeySequence>
 #include <QListWidget>
 #include <QMessageBox>
+#include <QInputDialog>
 #include <QUrl>
 #include <QtConcurrent>
 #include <string>
@@ -424,20 +425,32 @@ void ShijimaManager::buildToolbar() {
 
         {
             static const QString key = "multiplicationEnabled";
-            bool initial = m_settings.value(key, 
-                QVariant::fromValue(true)).toBool();
-
             action = menu->addAction("Enable multiplication");
             action->setCheckable(true);
-            action->setChecked(initial);
+            action->setChecked(m_multiplicationEnabled);
             for (auto &env : m_env) {
-                env->allows_breeding = initial;
+                env->allows_breeding = m_multiplicationEnabled;
             }
             connect(action, &QAction::triggered, [this](bool checked){
+                m_multiplicationEnabled = checked;
                 for (auto &env : m_env) {
                     env->allows_breeding = checked;
                 }
                 m_settings.setValue(key, QVariant::fromValue(checked));
+            });
+        }
+
+        {
+            action = menu->addAction("Maximum active clones...");
+            connect(action, &QAction::triggered, [this]() {
+                bool accepted = false;
+                int value = QInputDialog::getInt(this, "Maximum active clones",
+                    "Maximum number of active clones (0 = unlimited):",
+                    m_maximumClones, 0, 9999, 1, &accepted);
+                if (accepted) {
+                    m_maximumClones = value;
+                    m_settings.setValue("maximumClones", value);
+                }
             });
         }
 
@@ -710,6 +723,7 @@ void ShijimaManager::dropEvent(QDropEvent *event) {
 void ShijimaManager::screenAdded(QScreen *screen) {
     if (!m_env.contains(screen)) {
         auto env = std::make_shared<shijima::mascot::environment>();
+        env->allows_breeding = m_multiplicationEnabled;
         m_env[screen] = env;
         m_reverseEnv[env.get()] = screen;
         auto primary = QGuiApplication::primaryScreen();
@@ -806,6 +820,10 @@ ShijimaManager::ShijimaManager(QWidget *parent):
     m_idCounter(0), m_httpApi(this),
     m_hasTickCallbacks(false)
 {
+    m_multiplicationEnabled = m_settings.value("multiplicationEnabled",
+        QVariant::fromValue(true)).toBool();
+    m_maximumClones = m_settings.value("maximumClones", 10).toInt();
+
     for (auto screen : QGuiApplication::screens()) {
         screenAdded(screen);
     }
@@ -1271,43 +1289,56 @@ void ShijimaManager::tick() {
             }
         }
         if (breedRequest.available) {
-            if (breedRequest.name == "") {
-                breedRequest.name = shimeji->mascotName().toStdString();
-            }
-            // only consider the last path component
-            breedRequest.name = breedRequest.name.substr(breedRequest.name.rfind('\\')+1);
-            breedRequest.name = breedRequest.name.substr(breedRequest.name.rfind('/')+1);
-            std::optional<shijima::mascot::factory::product> product;
-            try {
-                product = m_factory.spawn(breedRequest);
-            }
-            catch (std::exception &ex) {
-                std::cerr << "couldn't fulfill breed request for "
-                    << breedRequest.name << std::endl;
-                std::cerr << ex.what() << std::endl;
-            }
-            if (product.has_value()) {
-                ShijimaWidget *child = new ShijimaWidget(
-                    m_loadedMascots[QString::fromStdString(breedRequest.name)],
-                    std::move(product->manager), m_idCounter++,
-                    windowedMode(), mascotParent());
-                child->setEnv(shimeji->env());
-                child->show();
-#if defined(_WIN32)
-                // A newly bred mascot is created after the foreground-window
-                // change check above. Put its native window in the topmost band
-                // immediately instead of waiting for the user to switch focus.
-                if (!windowedMode()) {
-                    HWND childHwnd = reinterpret_cast<HWND>(child->winId());
-                    if (childHwnd != nullptr && IsWindow(childHwnd)) {
-                        SetWindowPos(childHwnd, HWND_TOPMOST, 0, 0, 0, 0,
-                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE |
-                            SWP_NOOWNERZORDER | SWP_NOSENDCHANGING);
-                    }
+            int activeCloneCount = 0;
+            for (auto current : m_mascots) {
+                if (current->isClone()) {
+                    ++activeCloneCount;
                 }
+            }
+            const bool underCloneLimit = m_maximumClones == 0 ||
+                activeCloneCount < m_maximumClones;
+
+            if (m_multiplicationEnabled && shimeji->cloningAllowed() &&
+                underCloneLimit) {
+                if (breedRequest.name == "") {
+                    breedRequest.name = shimeji->mascotName().toStdString();
+                }
+                // only consider the last path component
+                breedRequest.name = breedRequest.name.substr(breedRequest.name.rfind('\\')+1);
+                breedRequest.name = breedRequest.name.substr(breedRequest.name.rfind('/')+1);
+                std::optional<shijima::mascot::factory::product> product;
+                try {
+                    product = m_factory.spawn(breedRequest);
+                }
+                catch (std::exception &ex) {
+                    std::cerr << "couldn't fulfill breed request for "
+                        << breedRequest.name << std::endl;
+                    std::cerr << ex.what() << std::endl;
+                }
+                if (product.has_value()) {
+                    ShijimaWidget *child = new ShijimaWidget(
+                        m_loadedMascots[QString::fromStdString(breedRequest.name)],
+                        std::move(product->manager), m_idCounter++,
+                        windowedMode(), mascotParent());
+                    child->setEnv(shimeji->env());
+                    child->setClone(true);
+                    child->show();
+#if defined(_WIN32)
+                    // A newly bred mascot is created after the foreground-window
+                    // change check above. Put its native window in the topmost band
+                    // immediately instead of waiting for the user to switch focus.
+                    if (!windowedMode()) {
+                        HWND childHwnd = reinterpret_cast<HWND>(child->winId());
+                        if (childHwnd != nullptr && IsWindow(childHwnd)) {
+                            SetWindowPos(childHwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE |
+                                SWP_NOOWNERZORDER | SWP_NOSENDCHANGING);
+                        }
+                    }
 #endif
-                m_mascots.push_back(child);
-                m_mascotsById[child->mascotId()] = child;
+                    m_mascots.push_back(child);
+                    m_mascotsById[child->mascotId()] = child;
+                }
             }
             breedRequest.available = false;
         }

@@ -86,7 +86,10 @@ ShijimaWidget::ShijimaWidget(MascotData *mascotData,
 ShijimaWidget::ShijimaWidget(ShijimaWidget &old, bool windowedMode,
     QWidget *parent) : ShijimaWidget(old.mascotData(),
     std::move(old.m_mascot), old.m_mascotId,
-    windowedMode, parent) {}
+    windowedMode, parent) {
+    m_cloningAllowed = old.m_cloningAllowed;
+    m_isClone = old.m_isClone;
+}
 
 void ShijimaWidget::showInspector() {
     if (m_inspector == nullptr) {

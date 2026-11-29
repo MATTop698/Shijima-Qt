@@ -47,6 +47,10 @@ public:
     void tick();
     bool pointInside(QPoint const& point);
     int mascotId() { return m_mascotId; }
+    bool cloningAllowed() const { return m_cloningAllowed; }
+    void setCloningAllowed(bool allowed) { m_cloningAllowed = allowed; }
+    bool isClone() const { return m_isClone; }
+    void setClone(bool clone) { m_isClone = clone; }
     void showInspector();
     void markForDeletion() { m_markedForDeletion = true; }
     bool inspectorVisible();
@@ -100,5 +104,7 @@ private:
     bool m_contextMenuVisible = false;
     bool m_paused = false;
     bool m_markedForDeletion = false;
+    bool m_cloningAllowed = true;
+    bool m_isClone = false;
     int m_mascotId;
 };

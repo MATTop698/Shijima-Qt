@@ -82,6 +82,19 @@ ShijimaContextMenu::ShijimaContextMenu(ShijimaWidget *parent)
             .toStdString());
     });
 
+    // Per-instance multiplication permission. Hidden when global multiplication
+    // is disabled in the Manager.
+    if (ShijimaManager::defaultManager()->multiplicationEnabled()) {
+        action = addAction("Allow this Shimeji to clone");
+        action->setCheckable(true);
+        action->setChecked(parent->cloningAllowed());
+        connect(action, &QAction::toggled, [this](bool checked) {
+            if (shijimaParent() != nullptr) {
+                shijimaParent()->setCloningAllowed(checked);
+            }
+        });
+    }
+
     // Dismiss all other mascots belonging to this species, keeping this one.
     action = addAction("Dismiss Others");
     connect(action, &QAction::triggered, [this](){
