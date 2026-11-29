@@ -21,8 +21,11 @@
 #include "ShijimaManager.hpp"
 
 ShijimaContextMenu::ShijimaContextMenu(ShijimaWidget *parent)
-    : QMenu("Context menu", parent)
+    : QMenu("Context menu", nullptr), m_shijimaParent(parent)
 {
+    // Keep the context menu as a heavyweight native popup.
+    setWindowFlag(Qt::Window, true);
+    setAttribute(Qt::WA_NativeWindow, true);
     QAction *action;
 
     // Restore windows moved by Shimeji-ee-style window throwing.
@@ -79,6 +82,13 @@ ShijimaContextMenu::ShijimaContextMenu(ShijimaWidget *parent)
             .toStdString());
     });
 
+    // Dismiss all other mascots belonging to this species, keeping this one.
+    action = addAction("Dismiss Others");
+    connect(action, &QAction::triggered, [this](){
+        ShijimaManager::defaultManager()->killAllButOneOfSameSpecies(
+            this->shijimaParent());
+    });
+
     // Dismiss all but one
     action = addAction("Dismiss all but one");
     connect(action, &QAction::triggered, [this](){
@@ -97,7 +107,9 @@ ShijimaContextMenu::ShijimaContextMenu(ShijimaWidget *parent)
 }
 
 void ShijimaContextMenu::closeEvent(QCloseEvent *event) {
-    shijimaParent()->contextMenuClosed(event);
+    if (shijimaParent() != nullptr) {
+        shijimaParent()->contextMenuClosed(event);
+    }
     QMenu::closeEvent(event);
 }
 

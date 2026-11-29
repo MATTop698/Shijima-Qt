@@ -185,6 +185,18 @@ void ShijimaManager::killAllButOne(ShijimaWidget *widget) {
     }
 }
 
+void ShijimaManager::killAllButOneOfSameSpecies(ShijimaWidget *widget) {
+    if (widget == nullptr) {
+        return;
+    }
+    const QString speciesName = widget->mascotName();
+    for (auto mascot : m_mascots) {
+        if (mascot != widget && mascot->mascotName() == speciesName) {
+            mascot->markForDeletion();
+        }
+    }
+}
+
 void ShijimaManager::killAllButOne(QString const& name) {
     bool foundOne = false;
     for (auto mascot : m_mascots) {
@@ -763,6 +775,7 @@ void ShijimaManager::setWindowedMode(bool windowedMode) {
         m_sandboxWidget = nullptr;
     }
     updateEnvironment();
+
     std::shared_ptr<shijima::mascot::environment> env;
     if (windowedMode) {
         env = m_env[nullptr];
@@ -1090,6 +1103,10 @@ void ShijimaManager::askClose() {
     }
 }
 
+void ShijimaManager::setContextMenuVisible(bool visible) {
+    m_contextMenuVisible = visible;
+}
+
 void ShijimaManager::setManagerVisible(bool visible) {
     #if !defined(__APPLE__)
     auto screen = QGuiApplication::primaryScreen();
@@ -1207,6 +1224,29 @@ void ShijimaManager::tick() {
 
     updateEnvironment();
 
+#if defined(_WIN32)
+    // Keep mascots above ordinary application windows. The context menu is
+    // a separate native topmost popup and owns the front position while open.
+    if (!windowedMode() && !m_contextMenuVisible) {
+        HWND foreground = GetForegroundWindow();
+        auto foregroundHandle = reinterpret_cast<std::uintptr_t>(foreground);
+        if (foregroundHandle != 0 && foregroundHandle != m_lastForegroundWindow) {
+            m_lastForegroundWindow = foregroundHandle;
+            for (auto iter = m_mascots.rbegin(); iter != m_mascots.rend(); ++iter) {
+                ShijimaWidget *shimeji = *iter;
+                if (shimeji == nullptr || !shimeji->isVisible()) continue;
+                HWND hwnd = reinterpret_cast<HWND>(shimeji->winId());
+                if (hwnd != nullptr && IsWindow(hwnd)) {
+                    SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE |
+                        SWP_NOOWNERZORDER | SWP_NOSENDCHANGING);
+                }
+            }
+        }
+    }
+#endif
+
+
     for (auto iter = m_mascots.end(); iter != m_mascots.begin(); ) {
         --iter;
         ShijimaWidget *shimeji = *iter;
@@ -1253,6 +1293,19 @@ void ShijimaManager::tick() {
                     windowedMode(), mascotParent());
                 child->setEnv(shimeji->env());
                 child->show();
+#if defined(_WIN32)
+                // A newly bred mascot is created after the foreground-window
+                // change check above. Put its native window in the topmost band
+                // immediately instead of waiting for the user to switch focus.
+                if (!windowedMode()) {
+                    HWND childHwnd = reinterpret_cast<HWND>(child->winId());
+                    if (childHwnd != nullptr && IsWindow(childHwnd)) {
+                        SetWindowPos(childHwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE |
+                            SWP_NOOWNERZORDER | SWP_NOSENDCHANGING);
+                    }
+                }
+#endif
                 m_mascots.push_back(child);
                 m_mascotsById[child->mascotId()] = child;
             }

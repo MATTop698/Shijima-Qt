@@ -50,6 +50,7 @@ public:
     void showInspector();
     void markForDeletion() { m_markedForDeletion = true; }
     bool inspectorVisible();
+    bool windowedMode() const { return m_windowedMode; }
     bool paused() const { return m_paused || m_contextMenuVisible; }
     shijima::mascot::manager &mascot() {
         return *m_mascot;
@@ -82,7 +83,6 @@ private:
     QRegion m_windowMask;
 #endif
     bool m_windowedMode;
-    bool m_topmostInitialized = false;
     MascotData *m_data;
     ShimejiInspectorDialog *m_inspector;
     SoundEffectManager m_sounds;

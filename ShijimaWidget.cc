@@ -42,6 +42,8 @@
 
 using namespace shijima;
 
+
+
 ShijimaWidget::ShijimaWidget(MascotData *mascotData,
     std::unique_ptr<shijima::mascot::manager> mascot,
     int mascotId, bool windowedMode, QWidget *parent):
@@ -67,7 +69,7 @@ ShijimaWidget::ShijimaWidget(MascotData *mascotData,
         setAttribute(Qt::WA_NoSystemBackground);
         setAttribute(Qt::WA_ShowWithoutActivating);
         setAttribute(Qt::WA_MacShowFocusRect, false);
-        Qt::WindowFlags flags = Qt::WindowStaysOnTopHint | Qt::FramelessWindowHint
+        Qt::WindowFlags flags = Qt::FramelessWindowHint
             | Qt::WindowDoesNotAcceptFocus | Qt::NoDropShadowWindowHint
             | Qt::WindowOverridesSystemGestures;
         #if defined(__APPLE__)
@@ -222,37 +224,7 @@ bool ShijimaWidget::updateOffsets() {
         m_drawScale = scale;
     }
     move(winX, winY);
-#if defined(_WIN32)
-    if (!m_windowedMode && isVisible()) {
-        // Promote a mascot to the topmost band on first display, and only
-        // re-promote it later if Windows/Qt has actually dropped that style.
-        // Reapplying HWND_TOPMOST unconditionally causes overlapping mascot
-        // windows to jump ahead of one another and visibly flicker.
-        HWND hwnd = reinterpret_cast<HWND>(winId());
-        if (hwnd != nullptr && IsWindow(hwnd)) {
-            UINT flags = SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW;
-            HWND insertAfter = nullptr;
-            LONG_PTR exStyle = GetWindowLongPtr(hwnd, GWL_EXSTYLE);
-            bool isTopmost = (exStyle & WS_EX_TOPMOST) != 0;
 
-            // Qt's WindowStaysOnTopHint can occasionally be lost during
-            // startup if another application changes foreground/z-order while
-            // the mascot window is being created. Check the actual HWND style
-            // on each update and restore topmost only if it was lost. This
-            // avoids repeatedly reordering already-topmost mascots (flicker).
-            if (!m_topmostInitialized || !isTopmost) {
-                insertAfter = HWND_TOPMOST;
-            }
-            else {
-                flags |= SWP_NOZORDER;
-            }
-            if (SetWindowPos(hwnd, insertAfter, winX, winY,
-                windowWidth, windowHeight, flags)) {
-                m_topmostInitialized = true;
-            }
-        }
-    }
-#endif
 
     return needsRepaint;
 }
@@ -354,9 +326,26 @@ void ShijimaWidget::showContextMenu(QPoint const& pos) {
     m_contextMenuVisible = true;
     ShijimaContextMenu *menu = new ShijimaContextMenu(this);
     menu->setAttribute(Qt::WA_DeleteOnClose);
+    connect(this, &QObject::destroyed, menu, &QMenu::close);
+    auto manager = ShijimaManager::defaultManager();
+    manager->setContextMenuVisible(true);
+    connect(menu, &QMenu::aboutToHide, manager, [manager]() {
+        manager->setContextMenuVisible(false);
+    });
+#if defined(_WIN32)
+    // Match the original native topmost popup behavior.
+    menu->setWindowFlag(Qt::WindowStaysOnTopHint, true);
+#endif
     menu->popup(pos);
+    menu->raise();
+#if defined(_WIN32)
+    HWND menuHwnd = reinterpret_cast<HWND>(menu->winId());
+    if (menuHwnd != nullptr && IsWindow(menuHwnd)) {
+        SetWindowPos(menuHwnd, HWND_TOPMOST, 0, 0, 0, 0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    }
+#endif
 }
-
 ShijimaWidget::~ShijimaWidget() {
     if (m_dragTargetPt != nullptr) {
         *m_dragTargetPt = nullptr;

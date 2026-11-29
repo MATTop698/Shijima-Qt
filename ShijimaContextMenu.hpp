@@ -19,6 +19,7 @@
 // 
 
 #include <QMenu>
+#include <QPointer>
 #include "ShijimaWidget.hpp"
 
 class QCloseEvent;
@@ -26,10 +27,12 @@ class QActionEvent;
 
 class ShijimaContextMenu : public QMenu {
 public:
-    ShijimaWidget *shijimaParent() {
-        return static_cast<ShijimaWidget *>(parent());
+    ShijimaWidget *shijimaParent() const {
+        return m_shijimaParent.data();
     }
-    explicit ShijimaContextMenu(ShijimaWidget *parent);
+    explicit ShijimaContextMenu(ShijimaWidget *mascot);
+private:
+    QPointer<ShijimaWidget> m_shijimaParent;
 protected:
     void closeEvent(QCloseEvent *) override;
 };
