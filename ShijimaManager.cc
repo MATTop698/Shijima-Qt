@@ -311,15 +311,10 @@ void ShijimaManager::beginShutdown() {
     }
     m_tickCallbackCompletion.notify_all();
 
-    // Keep the Qt event loop alive until the HTTP server has stopped.
+    // Stop the HTTP listener synchronously after releasing pending API requests.
     qApp->setQuitOnLastWindowClosed(false);
-    auto shutdownFuture = QtConcurrent::run([this]() {
-        m_httpApi.stop();
-        QMetaObject::invokeMethod(qApp, []() {
-            QCoreApplication::quit();
-        }, Qt::QueuedConnection);
-    });
-    Q_UNUSED(shutdownFuture);
+    m_httpApi.stop();
+    QCoreApplication::quit();
 }
 
 void ShijimaManager::deleteAction() {
