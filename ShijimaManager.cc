@@ -297,6 +297,26 @@ void ShijimaManager::quitAction() {
     close();
 }
 
+void ShijimaManager::beginShutdown() {
+    if (m_shutdownInProgress) {
+        return;
+    }
+    m_shutdownInProgress = true;
+
+    // Keep the Qt event loop and manager ticks alive while the local HTTP
+    // API shuts down. An API request may be waiting for onTickSync(); if we
+    // quit the event loop first, the server thread can remain blocked and
+    // prevent the process from exiting.
+    qApp->setQuitOnLastWindowClosed(false);
+    auto shutdownFuture = QtConcurrent::run([this]() {
+        m_httpApi.stop();
+        QMetaObject::invokeMethod(qApp, []() {
+            QCoreApplication::quit();
+        }, Qt::QueuedConnection);
+    });
+    Q_UNUSED(shutdownFuture);
+}
+
 void ShijimaManager::deleteAction() {
     if (m_loadedMascots.size() == 0) {
         return;
@@ -941,7 +961,7 @@ void ShijimaManager::closeEvent(QCloseEvent *event) {
             if (msgBox.exec() == QMessageBox::StandardButton::Yes) {
                 m_allowClose = true;
                 event->accept();
-                QCoreApplication::quit();
+                beginShutdown();
             }
             else {
                 event->ignore();
@@ -958,7 +978,7 @@ void ShijimaManager::closeEvent(QCloseEvent *event) {
         return;
     }
     event->accept();
-    QCoreApplication::quit();
+    beginShutdown();
     #else
     event->ignore();
     setManagerVisible(false);

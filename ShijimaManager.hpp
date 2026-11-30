@@ -97,6 +97,7 @@ private:
     void screenAdded(QScreen *);
     void screenRemoved(QScreen *);
     void quitAction();
+    void beginShutdown();
     std::set<std::string> import(QString const& path) noexcept;
     void importWithDialog(QList<QString> const& paths);
     void tick();
@@ -115,6 +116,7 @@ private:
     int m_maximumClones = 10;
     int m_mascotTimer = -1;
     bool m_allowClose = false;
+    bool m_shutdownInProgress = false;
     bool m_classicPerformanceMode = false;
     bool m_firstShow = true;
     bool m_wasVisible = false;
