@@ -698,6 +698,50 @@ void ShijimaManager::showEvent(QShowEvent *event) {
             msgBox->addButton(QMessageBox::StandardButton::Ok);
             msgBox->setAttribute(Qt::WA_DeleteOnClose);
             msgBox->show();
+            QTimer::singleShot(0, msgBox, [this, msgBox]() {
+                // Raise the manager together with its welcome dialog. Making
+                // only the dialog topmost can leave the application behind
+                // other windows while the owned dialog is displayed.
+                this->showNormal();
+                this->raise();
+                this->activateWindow();
+                msgBox->raise();
+                msgBox->activateWindow();
+                #if defined(_WIN32)
+                HWND managerHwnd = reinterpret_cast<HWND>(this->winId());
+                HWND dialogHwnd = reinterpret_cast<HWND>(msgBox->winId());
+                if (managerHwnd != nullptr && IsWindow(managerHwnd) &&
+                    dialogHwnd != nullptr && IsWindow(dialogHwnd)) {
+                    ShowWindow(managerHwnd, SW_SHOWNORMAL);
+                    SetWindowPos(managerHwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+                    SetWindowPos(dialogHwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+                    BringWindowToTop(managerHwnd);
+                    BringWindowToTop(dialogHwnd);
+                    SetForegroundWindow(managerHwnd);
+                    SetForegroundWindow(dialogHwnd);
+                    SetFocus(dialogHwnd);
+                    QTimer::singleShot(700, msgBox, [managerHwnd, dialogHwnd]() {
+                        // Remove the manager's topmost state first, otherwise
+                        // it can end up above its owned welcome dialog.
+                        if (IsWindow(managerHwnd)) {
+                            SetWindowPos(managerHwnd, HWND_NOTOPMOST, 0, 0, 0, 0,
+                                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE |
+                                SWP_NOOWNERZORDER);
+                        }
+                        if (IsWindow(dialogHwnd)) {
+                            SetWindowPos(dialogHwnd, HWND_NOTOPMOST, 0, 0, 0, 0,
+                                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE |
+                                SWP_NOOWNERZORDER);
+                            BringWindowToTop(dialogHwnd);
+                            SetForegroundWindow(dialogHwnd);
+                            SetFocus(dialogHwnd);
+                        }
+                    });
+                }
+                #endif
+            });
         }
     }
 }

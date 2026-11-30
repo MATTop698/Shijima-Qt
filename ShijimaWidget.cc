@@ -25,6 +25,7 @@
 #include <QMenu>
 #include <QWindow>
 #include <QDebug>
+#include <QTimer>
 #include <QGuiApplication>
 #include <shijima/shijima.hpp>
 #include "Platform/Platform.hpp"
@@ -96,6 +97,22 @@ void ShijimaWidget::showInspector() {
         m_inspector = new ShimejiInspectorDialog { this };
     }
     m_inspector->show();
+    m_inspector->raise();
+    m_inspector->activateWindow();
+#if defined(_WIN32)
+    QTimer::singleShot(0, m_inspector, [this]() {
+        HWND hwnd = reinterpret_cast<HWND>(m_inspector->winId());
+        if (hwnd != nullptr && IsWindow(hwnd)) {
+            ShowWindow(hwnd, SW_SHOWNORMAL);
+            // Keep the inspector above other windows for as long as it is open.
+            SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+            BringWindowToTop(hwnd);
+            SetForegroundWindow(hwnd);
+            SetFocus(hwnd);
+        }
+    });
+#endif
 }
 
 bool ShijimaWidget::inspectorVisible() {
@@ -123,6 +140,7 @@ void ShijimaWidget::paintEvent(QPaintEvent *event) {
     auto &image = asset.image(isMirroredRender());
     auto scaledSize = image.size() / m_drawScale;
     QPainter painter(this);
+
     // Mascots are intentionally allowed to render over the Windows taskbar.
     // Do not clip to availableGeometry(): it excludes the taskbar and would
     // cut off the lower part of sprites sitting on top of it.

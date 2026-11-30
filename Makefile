@@ -82,6 +82,8 @@ publish/Windows/$(CONFIG): shijima-qt$(EXE) FORCE
 	@$(call copy_changed,libshimejifinder/build/unarr/libunarr.so.1.1.0,$@)
 	@$(call copy_changed,$<,$@)
 	@$(call copy_exe_dlls,$<,$@)
+	cp tools/libb2-compatible/src/.libs/libb2-1.dll $@/libb2-1.dll
+	cp tools/msys64/ucrt64/bin/libgomp-1.dll $@/libgomp-1.dll
 	@$(call copy_qt_plugin_dlls,$@)
 	if [ $(CONFIG) = release ]; then find $@ -name '*.dll' -exec $(STRIP) -S '{}' \;; fi
 	if [ $(CONFIG) = release ]; then $(STRIP)  -S $@/libunarr.so.1.1.0; fi

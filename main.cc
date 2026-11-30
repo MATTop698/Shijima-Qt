@@ -17,6 +17,7 @@
 // 
 
 #include <QApplication>
+#include <QSettings>
 #include <QTimer>
 #if defined(_WIN32)
 #include <winsock2.h>
@@ -52,25 +53,42 @@ int main(int argc, char **argv) {
             throw std::runtime_error("Shijima-Qt is already running!");
         }
         auto manager = ShijimaManager::defaultManager();
-        manager->showNormal();
-        manager->show();
-        manager->raise();
-        manager->activateWindow();
-        QTimer::singleShot(0, manager, [manager]() {
+        QSettings startupSettings("pixelomer", "Shijima-Qt");
+        const bool firstRun = !startupSettings.value("hasLaunchedBefore", false).toBool();
+        startupSettings.setValue("hasLaunchedBefore", true);
+
+        if (firstRun) {
             manager->showNormal();
+            manager->show();
             manager->raise();
             manager->activateWindow();
-            #if defined(_WIN32)
-            HWND hwnd = reinterpret_cast<HWND>(manager->winId());
-            if (hwnd != nullptr) {
-                ShowWindow(hwnd, SW_SHOWNORMAL);
-                SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
-                SetForegroundWindow(hwnd);
-                SetFocus(hwnd);
-            }
-            #endif
-        });
+            QTimer::singleShot(0, manager, [manager]() {
+                manager->showNormal();
+                manager->raise();
+                manager->activateWindow();
+                #if defined(_WIN32)
+                HWND hwnd = reinterpret_cast<HWND>(manager->winId());
+                if (hwnd != nullptr && IsWindow(hwnd)) {
+                    ShowWindow(hwnd, SW_SHOWNORMAL);
+                    // Temporarily use the topmost band so the first-run window
+                    // can rise above apps that are themselves always-on-top.
+                    SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+                    BringWindowToTop(hwnd);
+                    SetForegroundWindow(hwnd);
+                    SetFocus(hwnd);
+                    // Return to the normal Z-order band after activation.
+                    QTimer::singleShot(500, manager, [hwnd]() {
+                        if (IsWindow(hwnd)) {
+                            SetWindowPos(hwnd, HWND_NOTOPMOST, 0, 0, 0, 0,
+                                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE |
+                                SWP_NOOWNERZORDER);
+                        }
+                    });
+                }
+                #endif
+            });
+        }
     }
     catch (std::exception &ex) {
         QMessageBox *msg = new QMessageBox {};
