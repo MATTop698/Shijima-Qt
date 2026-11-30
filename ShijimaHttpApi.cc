@@ -376,6 +376,8 @@ void ShijimaHttpApi::start(std::string const& host, int port) {
     m_thread = new std::thread { [this, host, port](){
         m_server->listen(host, port);
     } };
+    // Avoid racing stop() against a listener thread that has not started yet.
+    m_server->wait_until_ready();
 }
 
 bool ShijimaHttpApi::running() {
