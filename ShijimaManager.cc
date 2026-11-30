@@ -1158,7 +1158,11 @@ void ShijimaManager::updateEnvironment(QScreen *screen) {
 }
 
 void ShijimaManager::updateEnvironment() {
-    m_currentWindow = m_windowObserver.getActiveWindow();
+    // Keep the last external application window while its context menu is open.
+    // This prevents the popup HWND from making every other mascot lose its floor.
+    if (!m_contextMenuVisible) {
+        m_currentWindow = m_windowObserver.getActiveWindow();
+    }
     if (windowedMode()) {
         updateEnvironment(nullptr);
     }
@@ -1457,7 +1461,12 @@ ShijimaWidget *ShijimaManager::spawn(std::string const& name) {
     auto &env = m_env[screen];
     auto product = m_factory.spawn(name, {});
     product.manager->state->env = env;
-    product.manager->reset_position();
+    auto &screenBounds = env->screen;
+    product.manager->state->anchor = {
+        screenBounds.left + env->random((int)screenBounds.width()),
+        screenBounds.top - 256
+    };
+    product.manager->next_behavior("Fall");
     ShijimaWidget *shimeji = new ShijimaWidget(
         m_loadedMascots[QString::fromStdString(name)],
         std::move(product.manager), m_idCounter++,
