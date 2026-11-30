@@ -298,15 +298,20 @@ void ShijimaManager::quitAction() {
 }
 
 void ShijimaManager::beginShutdown() {
-    if (m_shutdownInProgress) {
-        return;
+    {
+        auto lock = acquireLock();
+        if (m_shutdownInProgress) {
+            return;
+        }
+        m_shutdownInProgress = true;
+        // Release API requests waiting for a manager tick. New requests must
+        // not enqueue callbacks after shutdown has started.
+        m_tickCallbacks.clear();
+        m_hasTickCallbacks = false;
     }
-    m_shutdownInProgress = true;
+    m_tickCallbackCompletion.notify_all();
 
-    // Keep the Qt event loop and manager ticks alive while the local HTTP
-    // API shuts down. An API request may be waiting for onTickSync(); if we
-    // quit the event loop first, the server thread can remain blocked and
-    // prevent the process from exiting.
+    // Keep the Qt event loop alive until the HTTP server has stopped.
     qApp->setQuitOnLastWindowClosed(false);
     auto shutdownFuture = QtConcurrent::run([this]() {
         m_httpApi.stop();
@@ -818,6 +823,9 @@ ShijimaManager::~ShijimaManager() {
 
 void ShijimaManager::onTickSync(std::function<void(ShijimaManager *)> callback) {
     auto lock = acquireLock();
+    if (m_shutdownInProgress) {
+        return;
+    }
     m_hasTickCallbacks = true;
     m_tickCallbacks.push_back(callback);
     m_tickCallbackCompletion.wait(lock);
