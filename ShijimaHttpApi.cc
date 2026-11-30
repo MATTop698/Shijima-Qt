@@ -142,6 +142,9 @@ static bool selectorEval(ShijimaWidget *mascot, std::string const& selector) {
 ShijimaHttpApi::ShijimaHttpApi(ShijimaManager *manager): m_server(new Server),
     m_thread(nullptr), m_manager(manager), m_host(""), m_port(-1)
 {
+    // The API is local-only; idle keep-alive sockets should not delay shutdown.
+    m_server->set_keep_alive_max_count(1);
+    m_server->set_keep_alive_timeout(1);
     m_server->Get("/shijima/api/v1/mascots",
         [this](Request const& req, Response &res)
     {
