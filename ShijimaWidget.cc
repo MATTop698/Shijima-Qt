@@ -306,11 +306,18 @@ void ShijimaWidget::tick() {
     }
 
     // Tick
+    // Compare the effective rendered frame, not only frame.name: the asset
+    // and its mirroring can change when looking_right changes.
     auto prev_frame = m_mascot->state->active_frame;
+    auto prev_render_name = prev_frame.get_name(m_mascot->state->looking_right);
+    bool prev_looking_right = m_mascot->state->looking_right;
     m_mascot->tick();
     auto &new_frame = m_mascot->state->active_frame;
     auto &new_sound = m_mascot->state->active_sound;
-    bool forceRepaint = prev_frame.name != new_frame.name;
+    auto &new_render_name = new_frame.get_name(m_mascot->state->looking_right);
+    bool forceRepaint = prev_render_name != new_render_name ||
+        prev_looking_right != m_mascot->state->looking_right ||
+        prev_frame.visible != new_frame.visible;
     bool offsetsChanged = updateOffsets();
     if (m_mascot->state->dead) {
         forceRepaint = true;
@@ -397,6 +404,23 @@ void ShijimaWidget::setDragTarget(ShijimaWidget *target) {
 
 void ShijimaWidget::mousePressEvent(QMouseEvent *event) {
     auto pos = event->pos();
+    // Resolve animation hotspots on mouse-down before a draggable mascot
+    // can enter Dragged; short clicks no longer depend on a simulation tick.
+    if (event->button() == Qt::MouseButton::LeftButton && pointInside(pos)) {
+        // Use the actual press-event position instead of state::get_cursor(),
+        // which is sampled on simulation ticks and can be one tick stale.
+        QPoint cursorPos = m_windowedMode ? mapToParent(pos) : mapToGlobal(pos);
+        double scale = m_mascot->state->env->get_scale();
+        shijima::math::vec2 cursor { cursorPos.x() * scale, cursorPos.y() * scale };
+        if (m_mascot->click_hotspot(cursor)) {
+            if (m_dragTarget != nullptr) {
+                m_dragTarget->m_mascot->state->dragging = false;
+            }
+            setDragTarget(nullptr);
+            event->accept();
+            return;
+        }
+    }
     if (m_dragTarget != nullptr) {
         m_dragTarget->m_mascot->state->dragging = false;
     }

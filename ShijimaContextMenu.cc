@@ -42,7 +42,9 @@ ShijimaContextMenu::ShijimaContextMenu(ShijimaWidget *parent)
         auto &list = parent->m_mascot->initial_behavior_list();
         auto flat = list.flatten_unconditional();
         for (auto &behavior : flat) {
-            if (!behavior->hidden) {
+            // ChaseMouse is intentionally hidden from automatic behavior selection,
+            // but should remain available as a manual option in the Behaviors menu.
+            if (!behavior->hidden || behavior->name == "ChaseMouse") {
                 behaviors.push_back(behavior->name);
             }
         }
